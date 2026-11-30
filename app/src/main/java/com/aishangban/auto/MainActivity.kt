@@ -8,7 +8,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
@@ -72,13 +71,24 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
-        iconManager = IconConfigManager(this)
-        iconManager.ensureDefaults()
-        prefs = Prefs(this)
+        // v1.0.5：启动路径逐段兜底。任何一段初始化异常都只记录日志，绝不让异常
+        // 冒泡到主线程导致「打开闪一下就退出」。宁可某些功能降级，也要保证界面能打开。
+        runCatching {
+            iconManager = IconConfigManager(this)
+            iconManager.ensureDefaults()
+            prefs = Prefs(this)
+        }.onFailure { logStartupError("初始化配置", it) }
 
-        initViews()
-        loadSavedData()
-        checkPermissions()
+        if (this::iconManager.isInitialized && this::prefs.isInitialized) {
+            runCatching { initViews() }.onFailure { logStartupError("初始化界面", it) }
+            runCatching { loadSavedData() }.onFailure { logStartupError("加载数据", it) }
+            runCatching { checkPermissions() }.onFailure { logStartupError("权限检查", it) }
+        }
+    }
+
+    /** 启动阶段异常统一在这里记录，绝不抛出。 */
+    private fun logStartupError(stage: String, error: Throwable) {
+        runCatching { LogManager(this).log("启动异常-$stage", error.message ?: error.toString()) }
     }
 
     private fun initViews() {
@@ -380,22 +390,17 @@ class MainActivity : AppCompatActivity() {
 
         val alarmManager = getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !alarmManager.canScheduleExactAlarms()) {
-            // 精确闹钟权限可能被国产 ROM 在数天后或重启后悄悄回收。
-            // 只在首次发现时引导一次：之前每次打开都自动跳系统设置页，
-            // 用户看到的就是“打开闪一下就退出”。之后保持静默，
-            // 任务调度层已自动降级为非精确闹钟，无需反复打扰。
+            // v1.0.5：绝不在这里 startActivity 跳转系统设置页。
+            // 用户平时不打开 App（任务定时自动跑），exactAlarmHintShown 一直是 false；
+            // 一旦权限被 ROM 回收，首次打开就被强制踢到设置页，表现为「闪一下就退出」。
+            // 任务调度层已自动降级为非精确闹钟，这里只做文字提示，不打断用户。
             if (!prefs.exactAlarmHintShown) {
                 prefs.markExactAlarmHintShown()
-                toast("请允许精确闹钟权限；未开启时任务将以兼容模式运行")
-                runCatching {
-                    val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
-                        data = Uri.fromParts("package", packageName, null)
-                    }
-                    startActivity(intent)
-                }.onFailure { toast("无法打开设置，任务将以兼容模式继续运行") }
-                // 补回可能被系统清掉的闹钟（以兼容模式重新排程）
-                AlarmReceiver.scheduleAlarms(this)
+                toast("精确闹钟权限未开启，任务将以兼容模式运行（可能延后几分钟）")
             }
+            // 补回可能被系统清掉的闹钟（以兼容模式重新排程）
+            runCatching { AlarmReceiver.scheduleAlarms(this) }
+                .onFailure { logStartupError("补排闹钟", it) }
         }
     }
 
@@ -414,8 +419,9 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        updateServiceStatus(findViewById(R.id.serviceStatus))
-        ensureAlarmsAndWarnAccessibility()
+        runCatching { updateServiceStatus(findViewById(R.id.serviceStatus)) }
+        runCatching { ensureAlarmsAndWarnAccessibility() }
+            .onFailure { logStartupError("恢复检查", it) }
     }
 
     /**
