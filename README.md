@@ -2,13 +2,15 @@
 
 基于原「爱学习 v1.4.8」重构的定时自动点击工具。**这是全新版本，版本号从 `1.0.0`（versionCode 1）重新开始**，应用名、包名、偏好设置命名空间均已独立，不与旧版冲突。
 
+> 当前版本：**v1.0.6（versionCode 7）**。桌面应用名会显示“爱上班 v1.0.6”，请以该名称确认安装的是最新版本。
+
 ## 版本信息
 
 | 项目 | 旧版 | 新版 |
 |------|------|------|
 | 应用名 | 爱学习 | **爱上班** |
 | 包名 | `com.aixuexi.auto` | `com.aishangban.auto` |
-| 版本 | 1.4.8 (code 30) | **1.0.0 (code 1)** |
+| 版本 | 1.4.8 (code 30) | **1.0.6 (code 7)** |
 | 偏好设置 | `aixuexi` | `aishangban` |
 | 语言 | Kotlin | Kotlin |
 
@@ -39,10 +41,21 @@
   避免每次启动都自动跳系统设置页造成“闪一下就跳走”的观感；
 - **权限丢失时任务不再停摆**：`AlarmReceiver.scheduleOne()` 由 `setAlarmClock()` 降级为
   `setWindow()` → `set()` 逐级兜底（均不需要特殊权限），触发时间可能延后数分钟，但任务持续可用；
-  首次发现权限丢失时会重新排程，补回可能被系统清掉的闹钟。
+  补排闹钟统一收敛到 `onResume` 的“每天一次”兜底，避免每次打开 App 都重新随机排班。
 
 > 说明：精确闹钟权限被 ROM 回收是系统行为，代码无法阻止；新版保证的是“不闪退 + 任务继续跑”，
 > 若希望恢复精确触发，仍需在系统设置中手动开启一次权限。
+
+### v1.0.6：代码审查修复（针对“任务跑一半退出 / 日志显示成功但实际没点击”）
+
+1. **广播 ANR 导致进程被杀（主要闪退根因）**：v1.0.4 起 `AlarmReceiver` 用 `goAsync()` 持有整个多步骤任务，最长 120 秒；而广播 ANR 超时为前台 10 秒 / 后台 60 秒，默认 6 个坐标约 90 秒，必然超时。现改为 `onReceive` 内尽快 `finish()`，长时间运行交给无障碍绑定服务与 `TaskManager` 自己的 WakeLock。
+2. **点击手势无效却记为成功**：`dispatchGesture` 的 Path 只有 `moveTo`，没有 `lineTo`，很多机型不会形成点击；同时 `dispatchGesture` 返回 true 只代表提交成功。现补 `lineTo`，并用 `GestureResultCallback` 区分“提交成功”和“真正点击完成”。
+3. **步骤间隔错位**：下一步延迟误用当前步的 `delayMs`，`nextDelay` 只用于日志。现已改为按下一步配置的间隔投递。
+4. **Android 13+ 状态广播注册失败**：两参数 `registerReceiver` 在 targetSdk 34 会抛 `SecurityException`。现使用 `ContextCompat.registerReceiver(..., RECEIVER_NOT_EXPORTED)`。
+5. **重复排班/一天多轮**：精确闹钟权限缺失时每次打开都 `cancel + 随机重排`。现只保留每日一次兜底。
+6. **时间弹窗偶发闪退**：`TimePickerDialog.show()` 包 `runCatching`，避免 Activity 结束后弹窗导致主线程崩溃。
+7. **全不选执行日仍排班**：检测到没有任何启用星期时直接跳过排班。
+8. **WakeLock 覆盖不足 / 日志无限增长**：WakeLock 从任务启动即持有并延长到 20 分钟；崩溃日志保留最近 500 行。
 
 ## 功能
 

@@ -6,10 +6,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.os.Build
-import android.os.Handler
-import android.os.Looper
 import android.os.PowerManager
-import android.provider.Settings
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -19,63 +16,52 @@ import java.util.Random
 /**
  * 闹钟接收器与调度器。
  *
- * 闪退修复点 #6：
- * 1) setAlarmClock 在 Android 12+ 需要精确闹钟权限，未授权时系统会抛
- *    SecurityException（这是“偶尔闪退”的高频原因）。这里先检查 canScheduleExactAlarms，
- *    并用 runCatching 兜底，权限缺失时只记录日志而不崩溃；
- * 2) 取消与设置闹钟的 PendingIntent 使用完全一致的 flag（FLAG_IMMUTABLE），
- *    原版两处 flag 不同会导致 cancel 失败、重复闹钟叠加；
- * 3) onReceive 中 getAll 逻辑全部包 runCatching，单个时段异常不影响其它时段；
- * 4) 针对“运行几天后权限被 ROM 悄悄回收”的场景：不再因缺少精确闹钟权限而直接
- *    放弃任务，改为 setWindow → set 逐级降级，保证定时任务持续可用。
+ * v1.0.6 修复：
+ * - goAsync() 不再持有整个多步骤任务。广播 ANR 超时为前台 10 秒 / 后台 60 秒，
+ *   原实现把 finish() 放到任务结束或 120 秒兜底，任务较长时必然触发 ANR，
+ *   进程被系统结束，表现为「跑着跑着自动退出」。现在 onReceive 内尽快 finish()，
+ *   长时间运行交给无障碍服务（系统绑定服务）与 TaskManager 自己的 WakeLock。
+ * - 精确闹钟权限缺失时降级为 setWindow/set，任务不中断。
+ * - 取消与设置闹钟的 PendingIntent flag 保持一致，避免重复闹钟。
  */
 class AlarmReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
-        // v1.0.4：进程夜间被回收后，闹钟会冷启动进程。BroadcastReceiver 默认生命周期极短，
-        // onReceive 一返回进程就可能被系统判定为空闲而杀掉，导致 TaskManager 里
-        // 「等待无障碍服务重连」的 postDelayed 逻辑根本执行不到。
-        // 用 goAsync() + WakeLock 把进程的活跃期撑开，直到任务成功启动。
         val pendingResult = goAsync()
         val wakeLock = acquireShortWakeLock(context)
-
-        runCatching {
+        try {
             val index = intent.getIntExtra(EXTRA_TIME_INDEX, -1)
-            if (index < 0) return
-
-            val log = LogManager(context)
-            log.log("闹钟触发", "时段 #${index + 1} 进程被唤醒，开始处理")
-            val steps = IconConfigManager(context).getEnabledStepsWithDelays()
-            if (steps.size < TaskManager.MIN_STEPS_FOR_TASK) {
-                log.log("闹钟触发", "时段 #${index + 1} 坐标点不足，跳过")
-            } else {
-                log.log("闹钟触发", "时段 #${index + 1}，${steps.size} 个坐标点 开始执行")
-                TaskManager.startNew(context, steps, object : TaskManager.TaskCallback {
-                    override fun onStepStart(step: Int) = log.log("开始点击", "图标 #$step")
-                    override fun onStepSuccess(step: Int) = log.log("点击成功", "图标 #$step")
-                    override fun onTaskError(message: String) {
-                        log.log("任务错误", message)
-                        releaseShortWakeLock(wakeLock)
-                        runCatching { pendingResult.finish() }
-                    }
-                    override fun onTaskFinished() {
-                        // 任务结束后释放 goAsync，保证整个执行期间进程存活
-                        releaseShortWakeLock(wakeLock)
-                        runCatching { pendingResult.finish() }
-                    }
-                })
+            if (index < 0) {
+                runCatching { LogManager(context).log("闹钟处理异常", "缺少时段索引") }
+                return
             }
-            // 无论任务是否启动，都先把下一天的闹钟排上，避免被 ROM 清理后彻底失效
-            scheduleOne(context, index, forceTomorrow = true)
 
-            // 兜底：若任务在 RECEIVER_HOLD_MS 内没有回调完成（如服务一直没连上），
-            // 主动释放，避免长期占用 WakeLock。此时 TaskManager 自己的超时逻辑会收尾。
-            Handler(Looper.getMainLooper()).postDelayed({
-                releaseShortWakeLock(wakeLock)
-                runCatching { pendingResult.finish() }
-            }, RECEIVER_HOLD_MS)
-        }.onFailure {
-            runCatching { LogManager(context).log("闹钟处理异常", it.message ?: "") }
+            runCatching {
+                val log = LogManager(context)
+                log.log("闹钟触发", "时段 #${index + 1} 进程被唤醒，开始处理")
+                val steps = IconConfigManager(context).getEnabledStepsWithDelays()
+                if (steps.size < TaskManager.MIN_STEPS_FOR_TASK) {
+                    log.log("闹钟触发", "时段 #${index + 1} 坐标点不足，跳过")
+                } else {
+                    log.log("闹钟触发", "时段 #${index + 1}，${steps.size} 个坐标点 开始执行")
+                    TaskManager.startNew(context, steps, object : TaskManager.TaskCallback {
+                        override fun onStepStart(step: Int) = log.log("开始点击", "图标 #$step")
+                        override fun onStepSuccess(step: Int) = log.log("点击成功", "图标 #$step")
+                        override fun onTaskError(message: String) {
+                            log.log("任务错误", message)
+                        }
+                        override fun onTaskFinished() {
+                            log.log("任务结束", "全部步骤已执行完成")
+                        }
+                    })
+                }
+                // 无论任务是否启动，都先把下一天的闹钟排上，避免被 ROM 清理后彻底失效
+                scheduleOne(context, index, forceTomorrow = true)
+            }.onFailure {
+                runCatching { LogManager(context).log("闹钟处理异常", it.message ?: "") }
+            }
+        } finally {
+            // 关键：必须在广播 ANR 超时前 finish()，不能等到任务结束。
             releaseShortWakeLock(wakeLock)
             runCatching { pendingResult.finish() }
         }
@@ -85,7 +71,7 @@ class AlarmReceiver : BroadcastReceiver() {
         val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return null
         @Suppress("Deprecation")
         val lock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "aishangban:alarm_receiver")
-        lock.acquire(RECEIVER_HOLD_MS + 5_000L)
+        lock.acquire(WAKE_LOCK_HOLD_MS)
         lock
     }.getOrNull()
 
@@ -98,8 +84,8 @@ class AlarmReceiver : BroadcastReceiver() {
         private const val MAX_LOOKAHEAD_DAYS = 365
         /** 非精确闹钟的弹性窗口（10 分钟），权限被回收时仍可触发。 */
         private const val FLEX_INTERVAL_MS = 10 * 60 * 1000L
-        /** goAsync 兜底持有时长：覆盖等待服务重连(约10秒) + 任务执行，留足余量。 */
-        private const val RECEIVER_HOLD_MS = 120_000L
+        /** 仅覆盖 onReceive 同步处理阶段，绝不跨多步骤任务持有。 */
+        private const val WAKE_LOCK_HOLD_MS = 5_000L
 
         /** 重新计算并安排所有已保存时间段的闹钟。 */
         fun scheduleAlarms(context: Context) {
@@ -112,8 +98,15 @@ class AlarmReceiver : BroadcastReceiver() {
         fun scheduleOne(context: Context, index: Int, forceTomorrow: Boolean) {
             runCatching {
                 val prefs = Prefs(context)
-                val range = prefs.getRange(index) ?: return
-                if (!range.isValid) return
+                val range = prefs.getRange(index) ?: return@runCatching
+                if (!range.isValid) return@runCatching
+
+                val config = IconConfigManager(context)
+                // 所有星期都被关闭时不再排班，否则 365 天兜底后仍会在禁用日执行
+                if (!(1..7).any { config.isWeekdayEnabled(it) }) {
+                    LogManager(context).log("闹钟跳过", "没有启用任何执行日")
+                    return@runCatching
+                }
 
                 val rangeSeconds = range.endTotalSeconds - range.startTotalSeconds
                 val target = range.startTotalSeconds + Random().nextInt(rangeSeconds)
@@ -137,19 +130,16 @@ class AlarmReceiver : BroadcastReceiver() {
                     calendar.add(Calendar.DAY_OF_YEAR, 1)
                 }
 
-                val config = IconConfigManager(context)
                 var guard = MAX_LOOKAHEAD_DAYS
                 while (!config.isWeekdayEnabled(calendar.get(Calendar.DAY_OF_WEEK)) && guard-- > 0) {
                     calendar.add(Calendar.DAY_OF_YEAR, 1)
                 }
+                if (guard <= 0) return@runCatching
 
                 val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
-                    ?: return
+                    ?: return@runCatching
                 val exact = canScheduleExact(alarmManager)
                 if (!exact) {
-                    // 精确闹钟权限可能被国产 ROM 在数天后或重启后悄悄回收。
-                    // 此时不再直接放弃任务，而是降级为非精确闹钟，保证任务继续执行
-                    // （代价是触发时间可能延后几分钟，对定时点击类任务可接受）。
                     LogManager(context).log(
                         "兼容模式",
                         "精确闹钟权限未开启，改用非精确闹钟，任务仍会执行（可能延后数分钟）"
@@ -171,8 +161,6 @@ class AlarmReceiver : BroadcastReceiver() {
                         pendingIntent
                     )
                 } else {
-                    // setWindow / set 均不需要 SCHEDULE_EXACT_ALARM 特殊权限。
-                    // 逐级兜底：setWindow 失败（部分定制 ROM 限制）时再退到 set。
                     val scheduled = runCatching {
                         alarmManager.setWindow(
                             AlarmManager.RTC_WAKEUP,

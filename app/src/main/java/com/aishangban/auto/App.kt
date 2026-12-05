@@ -70,7 +70,17 @@ class App : Application() {
             }
             val time = SimpleDateFormat("MM-dd HH:mm:ss", Locale.getDefault()).format(Date())
             val line = "[$time] 崩溃 - ${throwable.message}\n线程: ${thread.name}\n$stack\n"
-            File(dir, "execution.log").appendText(line)
+            val file = File(dir, "execution.log")
+            file.appendText(line)
+            // 避免崩溃日志无限增长
+            runCatching {
+                val lines = file.readLines()
+                if (lines.size > MAX_CRASH_LOG_LINES) {
+                    file.writeText(lines.takeLast(MAX_CRASH_LOG_LINES).joinToString("\n") + "\n")
+                }
+            }
         }
+
+        private val MAX_CRASH_LOG_LINES = 500
     }
 }

@@ -303,28 +303,34 @@ class MainActivity : AppCompatActivity() {
 
     private fun showRangePicker() {
         val now = Calendar.getInstance()
-        TimePickerDialog(
-            this,
-            { _, startHour, startMinute ->
-                pendingStartHour = startHour
-                pendingStartMinute = startMinute
-                TimePickerDialog(
-                    this,
-                    { _, endHour, endMinute ->
-                        val range = TimeRange(pendingStartHour, pendingStartMinute, endHour, endMinute)
-                        if (!range.isValid) {
-                            toast("结束时间必须晚于开始时间")
-                        } else {
-                            timeRanges.add(range)
-                            renderTimeList()
-                            toast("已添加第 ${timeRanges.size} 个时间段，别忘点保存")
-                        }
-                    },
-                    now.get(Calendar.HOUR_OF_DAY), now.get(Calendar.MINUTE), true
-                ).show()
-            },
-            now.get(Calendar.HOUR_OF_DAY), now.get(Calendar.MINUTE), true
-        ).show()
+        // Activity 正在结束/旋转后弹窗可能抛 BadTokenException，
+        // 这类主线程异常会交回系统处理器结束进程，必须兜住。
+        runCatching {
+            TimePickerDialog(
+                this,
+                { _, startHour, startMinute ->
+                    pendingStartHour = startHour
+                    pendingStartMinute = startMinute
+                    runCatching {
+                        TimePickerDialog(
+                            this,
+                            { _, endHour, endMinute ->
+                                val range = TimeRange(pendingStartHour, pendingStartMinute, endHour, endMinute)
+                                if (!range.isValid) {
+                                    toast("结束时间必须晚于开始时间")
+                                } else {
+                                    timeRanges.add(range)
+                                    renderTimeList()
+                                    toast("已添加第 ${timeRanges.size} 个时间段，别忘点保存")
+                                }
+                            },
+                            now.get(Calendar.HOUR_OF_DAY), now.get(Calendar.MINUTE), true
+                        ).show()
+                    }.onFailure { logStartupError("结束时间弹窗", it) }
+                },
+                now.get(Calendar.HOUR_OF_DAY), now.get(Calendar.MINUTE), true
+            ).show()
+        }.onFailure { logStartupError("开始时间弹窗", it) }
     }
 
     private fun loadSavedData() {
@@ -398,9 +404,9 @@ class MainActivity : AppCompatActivity() {
                 prefs.markExactAlarmHintShown()
                 toast("精确闹钟权限未开启，任务将以兼容模式运行（可能延后几分钟）")
             }
-            // 补回可能被系统清掉的闹钟（以兼容模式重新排程）
-            runCatching { AlarmReceiver.scheduleAlarms(this) }
-                .onFailure { logStartupError("补排闹钟", it) }
+            // v1.0.6：不在这里无条件 cancel+reschedule。
+            // onResume 的 ensureAlarmsAndWarnAccessibility() 已按「每天一次」兜底补排，
+            // 每次打开都重排会导致下一次执行时间反复随机化，甚至同一天跑多轮。
         }
     }
 
@@ -408,9 +414,13 @@ class MainActivity : AppCompatActivity() {
         super.onStart()
         if (!receiverRegistered) {
             runCatching {
-                registerReceiver(
+                // targetSdk 34 在 Android 13+ 必须显式声明导出标志，
+                // 两参数 registerReceiver 会抛 SecurityException 并被吞掉，导致状态永不刷新。
+                ContextCompat.registerReceiver(
+                    this,
                     serviceStateReceiver,
-                    IntentFilter(AccessibilityUtils.ACTION_SERVICE_STATE_CHANGED)
+                    IntentFilter(AccessibilityUtils.ACTION_SERVICE_STATE_CHANGED),
+                    ContextCompat.RECEIVER_NOT_EXPORTED
                 )
                 receiverRegistered = true
             }

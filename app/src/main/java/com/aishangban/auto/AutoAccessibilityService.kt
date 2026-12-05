@@ -1,27 +1,28 @@
 package com.aishangban.auto
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.AccessibilityService.GestureResultCallback
 import android.accessibilityservice.GestureDescription
 import android.graphics.Path
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.view.accessibility.AccessibilityEvent
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * 无障碍服务：负责执行点击手势、唤醒屏幕与解锁。
  *
- * 闪退修复点 #4：
- * 1) instance 使用 @Volatile，避免后台任务线程读取到过期实例造成“服务实例为空”；
- * 2) performClick / wakeAndUnlock / dismissKeyguard 全部捕获异常，
- *    手势分发失败（服务被系统断开、坐标越界等）不再抛到任务线程；
- * 3) WakeLock 用 try/finally 确保释放，避免忘记释放导致系统限制后续唤醒。
+ * v1.0.6 修复：点击路径补上 lineTo（只有 moveTo 在不少机型上不会形成有效点击），
+ * 并通过 GestureResultCallback 区分「手势已提交」与「点击真正完成」，
+ * 避免日志误报“点击成功”而目标 App 实际没有反应。
  */
 class AutoAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
-        // 进程重启后系统可能延迟重新绑定服务；连接成功立即通知界面刷新状态
         AccessibilityUtils.notifyServiceStateChanged(this)
     }
 
@@ -81,13 +82,40 @@ class AutoAccessibilityService : AccessibilityService() {
 
         fun getInstance(): AutoAccessibilityService? = instance
 
-        fun performClick(x: Int, y: Int): Boolean {
-            val service = instance ?: return false
+        /**
+         * 执行点击。返回值只表示手势是否成功提交给系统；真正结果通过 [onResult] 回调：
+         * true = GestureResultCallback.onCompleted，false = 提交失败或被取消。
+         */
+        fun performClick(x: Int, y: Int, onResult: (Boolean) -> Unit): Boolean {
+            val service = instance
+            if (service == null) {
+                onResult(false)
+                return false
+            }
+            val reported = AtomicBoolean(false)
+            fun report(value: Boolean) {
+                if (reported.compareAndSet(false, true)) onResult(value)
+            }
             return runCatching {
-                val path = Path().apply { moveTo(x.toFloat(), y.toFloat()) }
-                val stroke = GestureDescription.StrokeDescription(path, 0L, CLICK_DURATION_MS)
+                val path = Path().apply {
+                    moveTo(x.toFloat(), y.toFloat())
+                    // moveTo 只设置起点，必须形成线段才会被识别为一次点击
+                    lineTo(x.toFloat() + 1f, y.toFloat() + 1f)
+                }
+                val stroke = GestureDescription.StrokeDescription(path, 50L, CLICK_DURATION_MS)
                 val gesture = GestureDescription.Builder().addStroke(stroke).build()
-                service.dispatchGesture(gesture, null, null)
+                val dispatched = service.dispatchGesture(
+                    gesture,
+                    object : GestureResultCallback() {
+                        override fun onCompleted(gestureDescription: GestureDescription?) = report(true)
+                        override fun onCancelled(gestureDescription: GestureDescription?) = report(false)
+                    },
+                    Handler(Looper.getMainLooper())
+                )
+                if (!dispatched) report(false)
+                dispatched
+            }.onFailure {
+                report(false)
             }.getOrDefault(false)
         }
 
