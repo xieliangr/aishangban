@@ -100,6 +100,16 @@ class MainActivity : AppCompatActivity() {
 
         for (step in 1..IconConfigManager.MAX_STEPS) {
             iconContainer?.addView(createCoordRow(step))
+            if (step < IconConfigManager.MAX_STEPS) {
+                iconContainer?.addView(View(this).apply {
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, 1
+                    )
+                    setBackgroundColor(
+                        ContextCompat.getColor(this@MainActivity, R.color.divider)
+                    )
+                })
+            }
         }
         if (weekdayContainer != null) initWeekdayButtons(weekdayContainer)
 
@@ -146,7 +156,8 @@ class MainActivity : AppCompatActivity() {
                 textSize = 13f
                 setTextColor(ContextCompat.getColor(context, R.color.text_secondary))
                 gravity = android.view.Gravity.CENTER
-                setPadding(0, dpToPx(24), 0, dpToPx(24))
+                background = ContextCompat.getDrawable(context, R.drawable.bg_time_item)
+                setPadding(dpToPx(12), dpToPx(22), dpToPx(12), dpToPx(22))
             }
             container.addView(empty)
         } else {
@@ -180,9 +191,8 @@ class MainActivity : AppCompatActivity() {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(50)
+                LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(48)
             )
-            setPadding(0, dpToPx(3), 0, dpToPx(3))
             gravity = android.view.Gravity.CENTER_VERTICAL
         }
 
@@ -195,11 +205,14 @@ class MainActivity : AppCompatActivity() {
 
         val label = TextView(this).apply {
             text = step.toString()
-            textSize = 15f
+            textSize = 13f
             typeface = android.graphics.Typeface.DEFAULT_BOLD
             gravity = android.view.Gravity.CENTER
-            setTextColor(ContextCompat.getColor(context, R.color.text_primary))
-            layoutParams = LinearLayout.LayoutParams(0, -2, 1f)
+            setTextColor(ContextCompat.getColor(context, R.color.primary))
+            background = ContextCompat.getDrawable(context, R.drawable.bg_step_badge)
+            layoutParams = LinearLayout.LayoutParams(dpToPx(30), dpToPx(30)).apply {
+                setMargins(0, 0, dpToPx(6), 0)
+            }
         }
         row.addView(label)
 
@@ -244,8 +257,8 @@ class MainActivity : AppCompatActivity() {
                 isAllCaps = false
                 minHeight = 0
                 minimumHeight = 0
-                layoutParams = LinearLayout.LayoutParams(0, dpToPx(44), 1f).apply {
-                    setMargins(dpToPx(3), 0, dpToPx(3), 0)
+                layoutParams = LinearLayout.LayoutParams(0, dpToPx(42), 1f).apply {
+                    setMargins(dpToPx(2), 0, dpToPx(2), 0)
                 }
             }
             val enabled = iconManager.isWeekdayEnabled(dayOfWeek)
@@ -263,9 +276,20 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateWeekdayButtonColor(button: Button, enabled: Boolean) {
-        button.background = roundedDrawable(
-            ContextCompat.getColor(this, if (enabled) R.color.weekday_on else R.color.weekday_off)
-        )
+        button.background = if (enabled) {
+            android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
+                intArrayOf(
+                    ContextCompat.getColor(this, R.color.primary),
+                    ContextCompat.getColor(this, R.color.accent)
+                )
+            ).apply {
+                shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+                cornerRadius = dpToPx(21).toFloat()
+            }
+        } else {
+            roundedDrawable(ContextCompat.getColor(this, R.color.weekday_off))
+        }
         button.setTextColor(
             ContextCompat.getColor(this, if (enabled) R.color.white else R.color.weekday_off_text)
         )
@@ -275,7 +299,7 @@ class MainActivity : AppCompatActivity() {
     private fun roundedDrawable(color: Int): android.graphics.drawable.GradientDrawable =
         android.graphics.drawable.GradientDrawable().apply {
             shape = android.graphics.drawable.GradientDrawable.RECTANGLE
-            cornerRadius = dpToPx(8).toFloat()
+            cornerRadius = dpToPx(21).toFloat()
             setColor(color)
         }
 
@@ -283,21 +307,28 @@ class MainActivity : AppCompatActivity() {
         if (statusText == null) return
         val connected = AutoAccessibilityService.isRunning
         val enabledInSystem = AccessibilityUtils.isEnabledInSystem(this)
+        val dotColorRes: Int
         when {
             connected -> {
                 statusText.text = getString(R.string.service_running)
-                statusText.setTextColor(ContextCompat.getColor(this, R.color.status_running))
+                dotColorRes = R.color.status_running
             }
             enabledInSystem -> {
                 // 系统开关开着但进程内实例尚未绑定：进程重启后的过渡态，不是"未开启"。
                 // 系统会自行重新绑定，提示用户而不是误导其重复去设置页开关。
                 statusText.text = getString(R.string.service_reconnecting)
-                statusText.setTextColor(ContextCompat.getColor(this, R.color.status_reconnecting))
+                dotColorRes = R.color.status_reconnecting
             }
             else -> {
                 statusText.text = getString(R.string.service_stopped)
-                statusText.setTextColor(ContextCompat.getColor(this, R.color.status_stopped))
+                dotColorRes = R.color.status_stopped
             }
+        }
+        // 状态条位于渐变头图上：文字统一白色，靠左侧圆点的颜色区分状态
+        statusText.setTextColor(ContextCompat.getColor(this, R.color.white))
+        ContextCompat.getDrawable(this, R.drawable.bg_status_dot)?.mutate()?.let { dot ->
+            dot.setTint(ContextCompat.getColor(this, dotColorRes))
+            statusText.setCompoundDrawablesWithIntrinsicBounds(dot, null, null, null)
         }
     }
 

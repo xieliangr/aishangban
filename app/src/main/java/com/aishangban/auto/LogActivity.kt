@@ -18,7 +18,9 @@ class LogActivity : AppCompatActivity() {
         logManager = LogManager(this)
         val logText = findViewById<TextView>(R.id.logText)
         val clearBtn = findViewById<Button>(R.id.clearBtn)
+        val btnBack = findViewById<Button>(R.id.btnBack)
 
+        btnBack?.setOnClickListener { finish() }
         renderLogs(logText)
         clearBtn?.setOnClickListener {
             logManager.clear()

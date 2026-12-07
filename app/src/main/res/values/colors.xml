@@ -1,35 +1,41 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="primary">#FF3F6FE4</color>
-    <color name="primary_dark">#FF2E56BC</color>
-    <color name="accent">#FF5B8DEF</color>
+    <!-- 主色：靛蓝 -->
+    <color name="primary">#FF4F6EF2</color>
+    <color name="primary_dark">#FF3A55C4</color>
+    <color name="primary_light">#FFE9EEFF</color>
+    <color name="accent">#FF7C5CFF</color>
+    <color name="accent_light">#FFF0EBFF</color>
+    <color name="cyan">#FF12AFA8</color>
     <color name="white">#FFFFFFFF</color>
 
     <!-- 页面与卡片 -->
-    <color name="page_bg">#FFF4F6FA</color>
+    <color name="page_bg">#FFF5F7FB</color>
     <color name="card">#FFFFFFFF</color>
-    <color name="divider">#FFE6EAF2</color>
-    <color name="text_primary">#FF1F2733</color>
-    <color name="text_secondary">#FF8A93A6</color>
+    <color name="divider">#FFE9EDF5</color>
+    <color name="text_primary">#FF1B2434</color>
+    <color name="text_secondary">#FF8A94A8</color>
+    <color name="text_hint">#FFADB6C6</color>
 
     <!-- 状态条 -->
-    <color name="status_bar_bg">#FFEAF1FE</color>
-    <color name="status_running">#FF2E9E5B</color>
-    <color name="status_reconnecting">#FFF09324</color>
-    <color name="status_stopped">#FF9AA3B2</color>
+    <color name="status_bar_bg">#FFF7F9FE</color>
+    <color name="status_running">#FF16A35A</color>
+    <color name="status_reconnecting">#FFF2A419</color>
+    <color name="status_stopped">#FF9AA5B8</color>
 
     <!-- 时间段条目 -->
-    <color name="time_item_bg">#FFF7F9FD</color>
-    <color name="time_badge_bg">#FFE8EFFC</color>
-    <color name="time_badge_text">#FF3F6FE4</color>
+    <color name="time_item_bg">#FFFFFFFF</color>
+    <color name="time_badge_bg">#FF7C5CFF</color>
+    <color name="time_badge_text">#FFFFFFFF</color>
 
     <!-- 星期按钮 -->
-    <color name="weekday_on">#FF3F6FE4</color>
-    <color name="weekday_off">#FFD8DEE9</color>
-    <color name="weekday_off_text">#FF5C6675</color>
+    <color name="weekday_on">#FF4F6EF2</color>
+    <color name="weekday_off">#FFE9EDF5</color>
+    <color name="weekday_off_text">#FF68748A</color>
 
     <!-- 操作按钮 -->
     <color name="danger">#FFE5484D</color>
-    <color name="warning">#FFF09324</color>
-    <color name="success">#FF2E9E5B</color>
+    <color name="danger_light">#FFFFECEC</color>
+    <color name="warning">#FFF5A524</color>
+    <color name="success">#FF16A35A</color>
 </resources>

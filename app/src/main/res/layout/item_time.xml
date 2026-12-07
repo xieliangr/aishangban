@@ -7,13 +7,16 @@
     android:background="@drawable/bg_time_item"
     android:gravity="center_vertical"
     android:orientation="horizontal"
-    android:padding="10dp">
+    android:paddingStart="14dp"
+    android:paddingTop="10dp"
+    android:paddingEnd="12dp"
+    android:paddingBottom="10dp">
 
     <TextView
         android:id="@+id/timeIndex"
-        android:layout_width="30dp"
-        android:layout_height="30dp"
-        android:background="@drawable/bg_status_bar"
+        android:layout_width="32dp"
+        android:layout_height="32dp"
+        android:background="@drawable/bg_time_badge"
         android:gravity="center"
         android:text="1"
         android:textColor="@color/time_badge_text"
@@ -30,16 +33,18 @@
         android:textSize="16sp"
         android:textStyle="bold" />
 
-    <Button
+    <android.widget.Button
         android:id="@+id/deleteBtn"
         android:layout_width="wrap_content"
         android:layout_height="36dp"
-        android:backgroundTint="@color/danger"
+        android:background="@drawable/bg_btn_danger"
         android:minWidth="0dp"
+        android:minHeight="0dp"
         android:paddingStart="14dp"
         android:paddingEnd="14dp"
+        android:stateListAnimator="@null"
         android:text="@string/delete"
         android:textAllCaps="false"
-        android:textColor="@color/white"
+        android:textColor="@color/danger"
         android:textSize="13sp" />
 </LinearLayout>
